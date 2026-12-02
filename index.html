@@ -136,6 +136,7 @@ dialog::backdrop{background:rgba(34,28,31,.35)}
 .hx-b{min-width:56px;font-size:24px;font-weight:600;padding:0}
 .hx-r{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
 .hx-r .btn{padding:8px 0;font-size:14px}
+.xlsx-card{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-color:var(--oro-suave);background:#fffdf7}
 .plata{border-color:var(--oro-suave);background:#fffdf7}
 .granTotal{display:flex;justify-content:space-between;align-items:baseline;margin-top:16px;padding:12px 14px;border-radius:12px;background:var(--rosa);border:1px solid var(--rosa-borde)}
 .granTotal b{font-size:24px;color:var(--accent)}
@@ -763,7 +764,9 @@ async function vHorarios(){
   if(pend.error) throw pend.error;
   const nPend = id => pend.data.filter(x => x.empleada_id === id).length;
   const rs = Object.values(horas), porRevisar = nPend(HA.emp);
-  app.innerHTML = `<div class="card">
+  app.innerHTML = `<div class="card xlsx-card"><div class="grow"><b>Excel para el contador · ${cap(pLong(HA.mes))}</b><br><span class="muted" style="font-size:.9rem">Un solo archivo con todas las chicas: horario básico y horas extras del mes.</span></div>
+      <button class="btn pri" id="xlsx">Descargar Excel de todas</button></div>
+    <div class="card">
       <div class="empchips">${activas.map(x => `<button data-e="${x.id}" class="${x.id===HA.emp?'on':''}">${esc(x.nombre)}${nPend(x.id) ? `<span class="badge">${nPend(x.id)}</span>` : ''}</button>`).join('')}</div>
       <div class="row" style="margin-top:14px"><button class="btn" id="mp" aria-label="Mes anterior">‹</button>
         <h2 class="grow" style="text-align:center;margin:0">${esc(e.nombre)} · ${cap(pLong(HA.mes))}</h2>
@@ -771,7 +774,7 @@ async function vHorarios(){
       ${calendario(HA.mes, horas)}${leyendaH()}
       <div class="row" style="margin-top:14px">
         ${porRevisar ? `<button class="btn pri" id="aprTodo">Aprobar los ${porRevisar} día${porRevisar>1?'s':''} por revisar</button>` : '<span class="muted">No hay días por revisar este mes.</span>'}
-        <span class="grow"></span><button class="btn" id="csv" ${rs.length ? '' : 'disabled'}>Planilla de ${esc(e.nombre)}</button><button class="btn pri" id="xlsx">Excel para el contador</button></div></div>
+        <span class="grow"></span><button class="btn" id="csv" ${rs.length ? '' : 'disabled'}>Planilla de ${esc(e.nombre)}</button></div></div>
     <div class="stats">
       <div class="stat"><b>${fHs(sumaHs(rs.filter(r => r.estado==='aprobado')))}</b><span class="muted">Extras aprobadas</span></div>
       <div class="stat"><b>${fHs(sumaHs(rs.filter(r => r.estado==='cargado')))}</b><span class="muted">Extras por revisar</span></div>
