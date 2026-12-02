@@ -13,6 +13,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
 /* Mismo estilo que la caja: blanco, rosa peonía, dorado. */
 :root{
@@ -255,7 +256,7 @@ async function salir(){ await sb.auth.signOut(); S = { ...S, email:null, emps:[]
 
 async function cargarDatos(){
   const [e, r] = await Promise.all([
-    sb.from('rec_empleadas').select('id,nombre,cuil,email,activa,ingreso,egreso,creado').order('nombre'),
+    sb.from('rec_empleadas').select('id,nombre,cuil,email,activa,ingreso,egreso,horario,creado').order('nombre'),
     sb.from('rec_recibos').select('*').order('periodo')
   ]);
   if(e.error) throw e.error; if(r.error) throw r.error;
@@ -376,10 +377,11 @@ function vEmpleadas(){
     <td><b>${esc(e.nombre)}</b><br><span class="muted">${esc(e.cuil||'sin CUIL')}</span></td>
     <td>${e.ingreso?e.ingreso.split('-').reverse().join('/'):'—'}</td>
     <td>${e.email?esc(aUsuario(e.email)):'<span class="st-err">Sin usuario</span>'}</td>
+    <td style="font-size:13px">${txtHorario(e.horario) || '<span class="muted">—</span>'}</td>
     <td>${e.activa?'Activa':'<span class="muted">Inactiva</span>'}</td>
     <td style="text-align:right;white-space:nowrap"><button class="btn" data-ed="${e.id}">Editar</button></td></tr>`).join('');
   app.innerHTML = `<div class="card"><h2>Empleadas</h2>
-    ${S.emps.length?`<div class="tablewrap"><table><tr><th>Nombre</th><th>Ingreso</th><th>Usuario</th><th>Estado</th><th></th></tr>${filas}</table></div>`:'<p class="muted">Todavía no hay empleadas.</p>'}
+    ${S.emps.length?`<div class="tablewrap"><table><tr><th>Nombre</th><th>Ingreso</th><th>Usuario</th><th>Horario básico</th><th>Estado</th><th></th></tr>${filas}</table></div>`:'<p class="muted">Todavía no hay empleadas.</p>'}
     <p style="margin-top:14px"><button class="btn pri" id="nueva">+ Nueva empleada</button></p></div>
     <div class="card muted" style="font-size:.9rem">Cada empleada entra con su usuario y su contraseña, y solo ve sus recibos. En Supabase el usuario se crea como <b>usuario@${DOMINIO}</b> (ej. meli@${DOMINIO}). La primera vez que entra, la app le pide que elija su propia contraseña.</div>`;
   document.getElementById('nueva').onclick = () => formEmp();
@@ -392,12 +394,17 @@ function formEmp(e){
     <label class="f">CUIL<input type="text" name="cuil" inputmode="numeric" placeholder="27-12345678-9" value="${esc(e?.cuil)}"></label>
     <div class="row"><label class="f grow">Fecha de ingreso<input type="date" name="ingreso" value="${e?.ingreso||''}"></label>
     <label class="f grow">Fecha de egreso<input type="date" name="egreso" value="${e?.egreso||''}"></label></div>
+    <div class="f" style="font-size:.85rem;color:var(--muted)">Horario básico (horas por día; vacío = no trabaja)
+      <div class="hgrid" style="margin-top:4px">${DIAS.map((d,i) => `<label class="f">${d}<input type="text" inputmode="decimal" name="hd${i}" value="${e?.horario?.[i] ? String(e.horario[i]).replace('.',',') : ''}" placeholder="—"></label>`).join('')}</div></div>
     ${e?`<label><input type="checkbox" name="activa" ${e.activa?'checked':''}> Activa</label>`:''}
     <div class="row"><button class="btn pri">Guardar</button><button type="button" class="btn" onclick="dlg.close()">Cancelar</button></div></form>`;
   dlg.showModal();
   dlg.querySelector('#fe').onsubmit = async ev => {
     ev.preventDefault(); const f = ev.target;
     const row = { nombre:f.nombre.value.trim(), email:aEmail(f.usuario.value)||null, cuil:f.cuil.value.trim()||null, ingreso:f.ingreso.value||null, egreso:f.egreso.value||null };
+    row.horario = {};
+    for(let i=0; i<7; i++){ const raw = f['hd'+i].value.trim(); if(!raw) continue; const n = Number(raw.replace(',','.'));
+      if(!(n > 0 && n <= 16)) return toast(`Revisá las horas del ${DIAS[i]}`); row.horario[i] = n; }
     if(e) row.activa = f.activa.checked;
     const q = e ? sb.from('rec_empleadas').update(row).eq('id', e.id) : sb.from('rec_empleadas').insert(row);
     const { error } = await q; if(error) return toast(errMsg(error));
@@ -764,7 +771,7 @@ async function vHorarios(){
       ${calendario(HA.mes, horas)}${leyendaH()}
       <div class="row" style="margin-top:14px">
         ${porRevisar ? `<button class="btn pri" id="aprTodo">Aprobar los ${porRevisar} día${porRevisar>1?'s':''} por revisar</button>` : '<span class="muted">No hay días por revisar este mes.</span>'}
-        <span class="grow"></span><button class="btn" id="csv" ${rs.length ? '' : 'disabled'}>Descargar planilla</button></div></div>
+        <span class="grow"></span><button class="btn" id="csv" ${rs.length ? '' : 'disabled'}>Planilla de ${esc(e.nombre)}</button><button class="btn pri" id="xlsx">Excel para el contador</button></div></div>
     <div class="stats">
       <div class="stat"><b>${fHs(sumaHs(rs.filter(r => r.estado==='aprobado')))}</b><span class="muted">Extras aprobadas</span></div>
       <div class="stat"><b>${fHs(sumaHs(rs.filter(r => r.estado==='cargado')))}</b><span class="muted">Extras por revisar</span></div>
@@ -782,6 +789,7 @@ async function vHorarios(){
   app.querySelectorAll('.cal-d:not(:disabled)').forEach(b => b.onclick = () =>
     dlgDia(b.dataset.f, horas[b.dataset.f], { eid:HA.emp, admin:true, onSave:() => correr(vHorarios) }));
   if(String(S.email).toLowerCase() === DUENO) correr(() => cardPlata(activas, ultimoDia));
+  document.getElementById('xlsx').onclick = () => correr(() => excelContador(activas, ultimoDia));
   const at = document.getElementById('aprTodo');
   if(at) at.onclick = async () => {
     if(!confirm(`¿Aprobar los ${porRevisar} días por revisar de ${e.nombre}?`)) return;
@@ -805,17 +813,16 @@ const DUENO = 'albocando@gmail.com';
 const pesos = n => '$' + Math.round(n).toLocaleString('es-AR');
 async function cardPlata(activas, ultimoDia){
   const el = document.getElementById('plata'); if(!el) return;
-  const [cfg, hs, suel, gas] = await Promise.all([
+  const [cfg, hs, gas] = await Promise.all([
     sb.from('rec_config_privada').select('clave,valor'),
     sb.from('rec_horas').select('empleada_id,horas,estado').gte('fecha', HA.mes).lte('fecha', ultimoDia).neq('estado','rechazado'),
-    sb.from('rec_sueldo_privado').select('empleada_id,horario'),
     sb.from('rec_gastos_privado').select('*').order('creado')
   ]);
   if(cfg.error || !cfg.data || !cfg.data.length) return; // si no es el dueño, la base no devuelve nada
-  if(hs.error) throw hs.error; if(suel.error) throw suel.error; if(gas.error) throw gas.error;
+  if(hs.error) throw hs.error; if(gas.error) throw gas.error;
   const c = {}; cfg.data.forEach(x => c[x.clave] = Number(x.valor));
   const vh = c.valor_hora_extra ?? 0, vn = c.valor_hora_normal ?? 0;
-  const horario = {}; suel.data.forEach(x => horario[x.empleada_id] = x.horario || {});
+  const horario = {}; S.emps.forEach(e => { if(e.horario && Object.keys(e.horario).length) horario[e.id] = e.horario; });
   // Horas normales del mes según su horario, desde que ingresó y hasta que se fue
   const normales = e => {
     const h = horario[e.id]; if(!h) return null;
@@ -938,11 +945,63 @@ async function cardPlata(activas, ultimoDia){
         if(!(n > 0 && n <= 16)){ dlg.querySelector('#he').textContent = `Revisá las horas del ${DIAS[i]}`; return; }
         nuevo[i] = n;
       }
-      const { error } = await sb.from('rec_sueldo_privado').upsert({ empleada_id:e.id, horario:nuevo, actualizado:new Date().toISOString() });
+      const { error } = await sb.from('rec_empleadas').update({ horario:nuevo }).eq('id', e.id);
       if(error){ dlg.querySelector('#he').textContent = errMsg(error); return; }
-      dlg.close(); toast('Horario guardado'); correr(() => cardPlata(activas, ultimoDia));
+      e.horario = nuevo; dlg.close(); toast('Horario guardado'); correr(() => cardPlata(activas, ultimoDia));
     };
   });
+}
+// Horario básico: texto corto y horas del mes
+const txtHorario = h => !h ? '' : DIAS.map((d,i) => h[i] ? `${d} ${String(h[i]).replace('.',',')}h` : '').filter(Boolean).join(' · ');
+const hsSemana = h => !h ? 0 : Object.values(h).reduce((a,x) => a + Number(x||0), 0);
+function normalesMes(e, mes, ultimoDia){
+  const h = e.horario || {}; let desde = mes, hasta = ultimoDia, horas = 0, dias = 0;
+  if(e.ingreso && e.ingreso > desde) desde = e.ingreso;
+  if(e.egreso && e.egreso < hasta) hasta = e.egreso;
+  for(let f = desde; f <= hasta; f = addDays(f,1)){ const x = Number(h[dow(f)] || 0); if(x){ horas += x; dias++; } }
+  return { horas, dias };
+}
+
+// Excel del mes para el contador: horario básico + horas extras de cada chica (sin montos)
+async function excelContador(activas, ultimoDia){
+  if(!window.XLSX) return toast('No se pudo cargar el generador de Excel. Recargá la página.');
+  const { data, error } = await sb.from('rec_horas').select('empleada_id,fecha,horas,estado,nota').gte('fecha', HA.mes).lte('fecha', ultimoDia).order('fecha');
+  if(error) throw error;
+  const mesTxt = cap(pLong(HA.mes)), num = n => Math.round(Number(n)*10)/10;
+  const porRevisar = data.filter(r => r.estado==='cargado').length;
+
+  // Hoja 1: resumen por empleada
+  const R = [[`LILÉN MÁRQUEZ · Horas del mes para liquidar sueldos · ${mesTxt}`], [`Empleador: ${EMPRESA}`],
+    [porRevisar ? `Atención: hay ${porRevisar} día(s) de horas extras sin aprobar todavía; no están sumados.` : 'Todas las horas extras cargadas están aprobadas.'], [],
+    ['Empleada','CUIL','Fecha de ingreso','Horario básico',...DIAS,'Horas por semana','Días de trabajo en el mes','Horas normales del mes',
+     'Horas extras aprobadas','  en días de su horario','  en días fuera de su horario','  de esas, en domingo','Días con extras','Extras sin aprobar']];
+  for(const e of activas){
+    const h = e.horario || {}, n = normalesMes(e, HA.mes, ultimoDia);
+    const mias = data.filter(r => r.empleada_id === e.id), apr = mias.filter(r => r.estado==='aprobado');
+    const enHorario = apr.filter(r => h[dow(r.fecha)]), fuera = apr.filter(r => !h[dow(r.fecha)]);
+    R.push([e.nombre, e.cuil || '', e.ingreso ? e.ingreso.split('-').reverse().join('/') : '', txtHorario(h) || 'Sin cargar',
+      ...DIAS.map((_,i) => h[i] ? Number(h[i]) : ''), hsSemana(h), n.dias, n.horas,
+      num(sumaHs(apr)), num(sumaHs(enHorario)), num(sumaHs(fuera)), num(sumaHs(apr.filter(r => dow(r.fecha)===6))),
+      apr.length, num(sumaHs(mias.filter(r => r.estado==='cargado')))]);
+  }
+  R.push([]); R.push(['Horas normales del mes = días de su horario en el mes (desde el ingreso) × horas de ese día. No descuenta feriados ni faltas.']);
+  R.push(['Las horas extras son las que cargó cada empleada y aprobó la encargada. El recargo (50% / 100%) lo define el contador.']);
+
+  // Hoja 2: detalle día por día
+  const D = [[`Detalle de horas extras · ${mesTxt}`], [], ['Empleada','Fecha','Día','Horas extras','¿Día de su horario?','Estado','Nota']];
+  for(const e of activas) data.filter(r => r.empleada_id === e.id && r.estado !== 'rechazado').forEach(r =>
+    D.push([e.nombre, r.fecha.split('-').reverse().join('/'), DIAS[dow(r.fecha)], num(r.horas), (e.horario||{})[dow(r.fecha)] ? 'Sí' : 'No', H_EST[r.estado], r.nota || '']));
+  if(D.length === 3) D.push(['Nadie cargó horas extras este mes.']);
+
+  const wb = XLSX.utils.book_new();
+  const h1 = XLSX.utils.aoa_to_sheet(R), h2 = XLSX.utils.aoa_to_sheet(D);
+  h1['!cols'] = [{wch:12},{wch:15},{wch:12},{wch:34},...DIAS.map(() => ({wch:5})),{wch:10},{wch:12},{wch:12},{wch:12},{wch:12},{wch:14},{wch:11},{wch:10},{wch:11}];
+  h2['!cols'] = [{wch:12},{wch:11},{wch:6},{wch:12},{wch:16},{wch:13},{wch:40}];
+  h1['!autofilter'] = { ref: XLSX.utils.encode_range({ s:{r:4,c:0}, e:{r:4 + activas.length, c:R[4].length-1} }) };
+  XLSX.utils.book_append_sheet(wb, h1, 'Resumen');
+  XLSX.utils.book_append_sheet(wb, h2, 'Detalle extras');
+  XLSX.writeFile(wb, `Lilen_horas_${HA.mes.slice(0,7)}.xlsx`);
+  toast(porRevisar ? `Excel descargado. Ojo: ${porRevisar} día(s) sin aprobar no están sumados.` : 'Excel descargado', 4500);
 }
 function correr(fn){ const p = fn(); if(p && p.catch) p.catch(e => { app.innerHTML = `<div class="card"><p class="st-err">Error: ${esc(errMsg(e))}</p></div>`; }); }
 
