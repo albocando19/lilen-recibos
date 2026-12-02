@@ -258,7 +258,7 @@ async function salir(){ await sb.auth.signOut(); S = { ...S, email:null, emps:[]
 
 async function cargarDatos(){
   const [e, r] = await Promise.all([
-    sb.from('rec_empleadas').select('id,nombre,cuil,email,activa,ingreso,egreso,horario,creado').order('nombre'),
+    sb.from('rec_empleadas').select('id,nombre,nombre_completo,cuil,email,activa,ingreso,egreso,horario,creado').order('nombre'),
     sb.from('rec_recibos').select('*').order('periodo')
   ]);
   if(e.error) throw e.error; if(r.error) throw r.error;
@@ -376,7 +376,7 @@ function detalle(eid, p, tipo){
 // ===== Empleadas =====
 function vEmpleadas(){
   const filas = S.emps.map(e => `<tr>
-    <td><b>${esc(e.nombre)}</b><br><span class="muted">${esc(e.cuil||'sin CUIL')}</span></td>
+    <td><b>${esc(e.nombre)}</b>${e.nombre_completo ? ` <span style="font-size:13px">· ${esc(e.nombre_completo)}</span>` : ''}<br><span class="muted">${esc(e.cuil||'sin CUIL')}</span></td>
     <td>${e.ingreso?e.ingreso.split('-').reverse().join('/'):'—'}</td>
     <td>${e.email?esc(aUsuario(e.email)):'<span class="st-err">Sin usuario</span>'}</td>
     <td style="font-size:13px">${txtHorario(e.horario) || '<span class="muted">—</span>'}</td>
@@ -391,7 +391,8 @@ function vEmpleadas(){
 }
 function formEmp(e){
   dlg.innerHTML = `<h2>${e?'Editar':'Nueva'} empleada</h2><form id="fe" class="row" style="flex-direction:column;align-items:stretch">
-    <label class="f">Nombre y apellido<input type="text" name="nombre" required value="${esc(e?.nombre)}"></label>
+    <label class="f">Cómo le dicen (aparece en la app)<input type="text" name="nombre" required placeholder="Meli" value="${esc(e?.nombre)}"></label>
+    <label class="f">Nombre y apellido completo (para el contador y los recibos)<input type="text" name="ncomp" maxlength="120" placeholder="Melany Cuello" value="${esc(e?.nombre_completo)}"></label>
     <label class="f">Usuario<input type="text" name="usuario" placeholder="meli" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[a-zA-Z0-9._-]+|.+@.+" value="${esc(aUsuario(e?.email))}"></label>
     <label class="f">CUIL<input type="text" name="cuil" inputmode="numeric" placeholder="27-12345678-9" value="${esc(e?.cuil)}"></label>
     <div class="row"><label class="f grow">Fecha de ingreso<input type="date" name="ingreso" value="${e?.ingreso||''}"></label>
@@ -403,7 +404,7 @@ function formEmp(e){
   dlg.showModal();
   dlg.querySelector('#fe').onsubmit = async ev => {
     ev.preventDefault(); const f = ev.target;
-    const row = { nombre:f.nombre.value.trim(), email:aEmail(f.usuario.value)||null, cuil:f.cuil.value.trim()||null, ingreso:f.ingreso.value||null, egreso:f.egreso.value||null };
+    const row = { nombre:f.nombre.value.trim(), nombre_completo:f.ncomp.value.trim()||null, email:aEmail(f.usuario.value)||null, cuil:f.cuil.value.trim()||null, ingreso:f.ingreso.value||null, egreso:f.egreso.value||null };
     row.horario = {};
     for(let i=0; i<7; i++){ const raw = f['hd'+i].value.trim(); if(!raw) continue; const n = Number(raw.replace(',','.'));
       if(!(n > 0 && n <= 16)) return toast(`Revisá las horas del ${DIAS[i]}`); row.horario[i] = n; }
@@ -523,7 +524,7 @@ function vCambiarClave(id, primera){
 async function vMisRecibos(id){
   S.yo = id; setNav(NAV_EMP, 'recibos');
   const [e, r] = await Promise.all([
-    sb.from('rec_empleadas').select('id,nombre,cuil,email').eq('id', id).single(),
+    sb.from('rec_empleadas').select('id,nombre,nombre_completo,cuil,email').eq('id', id).single(),
     sb.from('rec_recibos').select('*').eq('empleada_id', id).order('periodo')
   ]);
   if(e.error) throw e.error; if(r.error) throw r.error;
@@ -609,7 +610,7 @@ async function firmarRecibo(r, e, conformidad, obs, firmaBlob, origBytes){
     out.forEach(s => { page.drawText(s, { x:X, y, size:sz, font:f, color:rgb(.1,.1,.1) }); y -= sz*1.45; }); y -= (o.after||4); };
   linea('CONSTANCIA DE FIRMA ELECTRÓNICA DE RECIBO DE HABERES', { bold:true, size:13, after:10 });
   linea(`Empleador: ${EMPRESA}`);
-  linea(`Trabajadora: ${e.nombre}${e.cuil?` - CUIL ${e.cuil}`:''}`);
+  linea(`Trabajadora: ${e.nombre_completo || e.nombre}${e.cuil?` - CUIL ${e.cuil}`:''}`);
   linea(`Recibo: ${TIPOS[r.tipo]} - período ${pLong(r.periodo)}`, { after:10 });
   linea('Declaro haber recibido este recibo de haberes y quedo notificada de su contenido.', { after:6 });
   linea(conformidad==='conforme' ? 'Manifestación: CONFORME.' : 'Manifestación: EN DISCONFORMIDAD (arts. 58 y 260 de la Ley de Contrato de Trabajo).', { bold:true });
@@ -626,8 +627,8 @@ async function firmarRecibo(r, e, conformidad, obs, firmaBlob, origBytes){
   page.drawImage(png, { x:X, y:y-png.height*k, width:png.width*k, height:png.height*k });
   y -= png.height*k + 6;
   page.drawLine({ start:{x:X,y}, end:{x:X+260,y}, thickness:.6, color:rgb(.4,.4,.4) }); y -= 14;
-  linea(e.nombre, { size:9.5 });
-  doc.setTitle(winAnsi(`Recibo ${pLong(r.periodo)} - ${e.nombre} - firmado`)); doc.setProducer('Lilen Recibos');
+  linea(e.nombre_completo || e.nombre, { size:9.5 });
+  doc.setTitle(winAnsi(`Recibo ${pLong(r.periodo)} - ${e.nombre_completo || e.nombre} - firmado`)); doc.setProducer('Lilen Recibos');
   const out = await doc.save(); const hOut = await sha256(out);
   const base = `${e.id}/${r.periodo.slice(0,7)}_${r.tipo}_${Date.now()}`;
   const fPath = `firmas/${base}.png`, pPath = `firmados/${base}.pdf`;
@@ -979,7 +980,7 @@ async function pdfContador(activas, ultimoDia){
   const fecha = f => f.split('-').reverse().join('/');
   let sinAprobar = 0;
 
-  activas.forEach((e, i) => {
+  [...activas].sort((a,b) => (a.nombre_completo||a.nombre).localeCompare(b.nombre_completo||b.nombre, 'es')).forEach((e, i) => {
     if(i) doc.addPage();
     const h = e.horario || {}, tieneHorario = Object.keys(h).length > 0;
     const mias = data.filter(r => r.empleada_id === e.id);
@@ -1000,7 +1001,7 @@ async function pdfContador(activas, ultimoDia){
 
     // Empleada
     doc.setFont('helvetica','bold'); doc.setFontSize(22); doc.setTextColor(...TINTA);
-    doc.text(e.nombre, M, 42);
+    doc.text(e.nombre_completo || e.nombre, M, 42);
     doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.setTextColor(...GRIS);
     doc.text(`CUIL: ${e.cuil || 'sin cargar'}    ·    Fecha de ingreso: ${e.ingreso ? fecha(e.ingreso) : 'sin cargar'}`, M, 48.5);
 
