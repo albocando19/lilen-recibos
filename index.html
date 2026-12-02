@@ -13,7 +13,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <style>
 /* Mismo estilo que la caja: blanco, rosa peonía, dorado. */
 :root{
@@ -764,8 +765,8 @@ async function vHorarios(){
   if(pend.error) throw pend.error;
   const nPend = id => pend.data.filter(x => x.empleada_id === id).length;
   const rs = Object.values(horas), porRevisar = nPend(HA.emp);
-  app.innerHTML = `<div class="card xlsx-card"><div class="grow"><b>Excel para el contador · ${cap(pLong(HA.mes))}</b><br><span class="muted" style="font-size:.9rem">Un solo archivo con todas las chicas: horario básico y horas extras del mes.</span></div>
-      <button class="btn pri" id="xlsx">Descargar Excel de todas</button></div>
+  app.innerHTML = `<div class="card xlsx-card"><div class="grow"><b>PDF para el contador · ${cap(pLong(HA.mes))}</b><br><span class="muted" style="font-size:.9rem">Un solo archivo, una hoja por chica: su horario normal y sus horas extras del mes.</span></div>
+      <button class="btn pri" id="xlsx">Descargar PDF de todas</button></div>
     <div class="card">
       <div class="empchips">${activas.map(x => `<button data-e="${x.id}" class="${x.id===HA.emp?'on':''}">${esc(x.nombre)}${nPend(x.id) ? `<span class="badge">${nPend(x.id)}</span>` : ''}</button>`).join('')}</div>
       <div class="row" style="margin-top:14px"><button class="btn" id="mp" aria-label="Mes anterior">‹</button>
@@ -792,7 +793,7 @@ async function vHorarios(){
   app.querySelectorAll('.cal-d:not(:disabled)').forEach(b => b.onclick = () =>
     dlgDia(b.dataset.f, horas[b.dataset.f], { eid:HA.emp, admin:true, onSave:() => correr(vHorarios) }));
   if(String(S.email).toLowerCase() === DUENO) correr(() => cardPlata(activas, ultimoDia));
-  document.getElementById('xlsx').onclick = () => correr(() => excelContador(activas, ultimoDia));
+  document.getElementById('xlsx').onclick = () => correr(() => pdfContador(activas, ultimoDia));
   const at = document.getElementById('aprTodo');
   if(at) at.onclick = async () => {
     if(!confirm(`¿Aprobar los ${porRevisar} días por revisar de ${e.nombre}?`)) return;
@@ -965,46 +966,105 @@ function normalesMes(e, mes, ultimoDia){
   return { horas, dias };
 }
 
-// Excel del mes para el contador: horario básico + horas extras de cada chica (sin montos)
-async function excelContador(activas, ultimoDia){
-  if(!window.XLSX) return toast('No se pudo cargar el generador de Excel. Recargá la página.');
+// PDF del mes para el contador: una página por empleada con su horario normal y sus horas extras aprobadas (sin montos)
+async function pdfContador(activas, ultimoDia){
+  if(!window.jspdf || !window.jspdf.jsPDF) return toast('No se pudo cargar el generador de PDF. Recargá la página.');
   const { data, error } = await sb.from('rec_horas').select('empleada_id,fecha,horas,estado,nota').gte('fecha', HA.mes).lte('fecha', ultimoDia).order('fecha');
   if(error) throw error;
-  const mesTxt = cap(pLong(HA.mes)), num = n => Math.round(Number(n)*10)/10;
-  const porRevisar = data.filter(r => r.estado==='cargado').length;
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit:'mm', format:'a4' });
+  const W = 210, M = 16, ROSA = [200,24,106], ORO = [199,160,76], TINTA = [34,28,31], GRIS = [134,120,127], ROSA_CLARO = [253,238,244];
+  const mesTxt = cap(pLong(HA.mes)), mesCorto = MES_L[Number(HA.mes.slice(5,7))-1];
+  const nH = n => String(Math.round(Number(n)*10)/10).replace('.',',');
+  const fecha = f => f.split('-').reverse().join('/');
+  let sinAprobar = 0;
 
-  // Hoja 1: resumen por empleada
-  const R = [[`LILÉN MÁRQUEZ · Horas del mes para liquidar sueldos · ${mesTxt}`], [`Empleador: ${EMPRESA}`],
-    [porRevisar ? `Atención: hay ${porRevisar} día(s) de horas extras sin aprobar todavía; no están sumados.` : 'Todas las horas extras cargadas están aprobadas.'], [],
-    ['Empleada','CUIL','Fecha de ingreso','Horario básico',...DIAS,'Horas por semana','Días de trabajo en el mes','Horas normales del mes',
-     'Horas extras aprobadas','  en días de su horario','  en días fuera de su horario','  de esas, en domingo','Días con extras','Extras sin aprobar']];
-  for(const e of activas){
-    const h = e.horario || {}, n = normalesMes(e, HA.mes, ultimoDia);
-    const mias = data.filter(r => r.empleada_id === e.id), apr = mias.filter(r => r.estado==='aprobado');
-    const enHorario = apr.filter(r => h[dow(r.fecha)]), fuera = apr.filter(r => !h[dow(r.fecha)]);
-    R.push([e.nombre, e.cuil || '', e.ingreso ? e.ingreso.split('-').reverse().join('/') : '', txtHorario(h) || 'Sin cargar',
-      ...DIAS.map((_,i) => h[i] ? Number(h[i]) : ''), hsSemana(h), n.dias, n.horas,
-      num(sumaHs(apr)), num(sumaHs(enHorario)), num(sumaHs(fuera)), num(sumaHs(apr.filter(r => dow(r.fecha)===6))),
-      apr.length, num(sumaHs(mias.filter(r => r.estado==='cargado')))]);
+  activas.forEach((e, i) => {
+    if(i) doc.addPage();
+    const h = e.horario || {}, tieneHorario = Object.keys(h).length > 0;
+    const mias = data.filter(r => r.empleada_id === e.id);
+    const apr = mias.filter(r => r.estado === 'aprobado'), pend = mias.filter(r => r.estado === 'cargado');
+    sinAprobar += pend.length;
+    const n = normalesMes(e, HA.mes, ultimoDia);
+
+    // Encabezado
+    doc.setFont('times','bold'); doc.setFontSize(18); doc.setTextColor(...TINTA);
+    doc.text('LILÉN MÁRQUEZ', M, 20);
+    doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(...GRIS);
+    doc.text('Indumentaria · Horas para liquidar sueldos', M, 25.5);
+    doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor(...ROSA);
+    doc.text(mesTxt, W - M, 20, { align:'right' });
+    doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(...GRIS);
+    doc.text(EMPRESA, W - M, 25.5, { align:'right' });
+    doc.setDrawColor(...ORO); doc.setLineWidth(0.5); doc.line(M, 29, W - M, 29);
+
+    // Empleada
+    doc.setFont('helvetica','bold'); doc.setFontSize(22); doc.setTextColor(...TINTA);
+    doc.text(e.nombre, M, 42);
+    doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.setTextColor(...GRIS);
+    doc.text(`CUIL: ${e.cuil || 'sin cargar'}    ·    Fecha de ingreso: ${e.ingreso ? fecha(e.ingreso) : 'sin cargar'}`, M, 48.5);
+
+    // Horario normal
+    doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor(...TINTA);
+    doc.text('Horario normal', M, 62);
+    doc.autoTable({
+      startY: 65, margin:{ left:M, right:M }, theme:'grid',
+      head: [[...DIAS, 'Total semana']],
+      body: [[...DIAS.map((_,d) => h[d] ? `${nH(h[d])} h` : '—'), tieneHorario ? `${nH(hsSemana(h))} h` : '—']],
+      styles: { halign:'center', fontSize:11, cellPadding:3, textColor:TINTA, lineColor:[240,227,233], lineWidth:0.3 },
+      headStyles: { fillColor:ROSA, textColor:255, fontStyle:'bold' },
+      columnStyles: { 7: { fontStyle:'bold', fillColor:ROSA_CLARO } },
+    });
+    let y = doc.lastAutoTable.finalY + 6;
+    doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.setTextColor(...TINTA);
+    doc.text(tieneHorario
+      ? `En ${mesCorto}: ${n.dias} días de trabajo · ${nH(n.horas)} horas normales${e.ingreso && e.ingreso > HA.mes ? ` (desde su ingreso el ${fecha(e.ingreso)})` : ''}.`
+      : 'Horario sin cargar en el sistema.', M, y);
+
+    // Horas extras
+    y += 14;
+    doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.text(`Horas extras de ${mesCorto}`, M, y);
+    if(apr.length){
+      // que la tabla entre en la misma hoja: más filas, letra y espaciado más chicos
+      const lugar = 262 - (y + 3), filas = apr.length + 2;
+      const alto = Math.min(8.2, lugar / filas), fs = alto >= 7.5 ? 10 : alto >= 6 ? 9 : 8, pad = Math.max(0.6, (alto - fs * 0.42) / 2);
+      doc.autoTable({
+        startY: y + 3, margin:{ left:M, right:M, bottom:24 }, theme:'striped', rowPageBreak:'avoid',
+        head: [['Fecha', 'Día', 'Horas extras', '¿Día de su horario?', 'Nota']],
+        body: apr.map(r => [fecha(r.fecha), DIAS[dow(r.fecha)], `${nH(r.horas)} h`, h[dow(r.fecha)] ? 'Sí' : 'No', r.nota || '']),
+        foot: [['Total', '', `${nH(sumaHs(apr))} h`, '', '']],
+        styles: { fontSize:fs, cellPadding:pad, textColor:TINTA },
+        headStyles: { fillColor:ROSA, textColor:255, fontStyle:'bold' },
+        footStyles: { fillColor:ROSA_CLARO, textColor:TINTA, fontStyle:'bold', fontSize:fs + 1 },
+        alternateRowStyles: { fillColor:[251,246,248] },
+        columnStyles: { 0:{ cellWidth:26 }, 1:{ cellWidth:16 }, 2:{ cellWidth:28, halign:'right', fontStyle:'bold' }, 3:{ cellWidth:38, halign:'center' } },
+      });
+      y = doc.lastAutoTable.finalY + 7;
+      const dom = sumaHs(apr.filter(r => dow(r.fecha) === 6)), fuera = sumaHs(apr.filter(r => !h[dow(r.fecha)]));
+      doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.setTextColor(...TINTA);
+      const partes = [`Total horas extras: ${nH(sumaHs(apr))} h en ${apr.length} día${apr.length>1?'s':''}`];
+      if(tieneHorario) partes.push(`${nH(fuera)} h en días fuera de su horario`);
+      if(dom) partes.push(`${nH(dom)} h en domingo`);
+      doc.text(partes.join('  ·  '), M, y);
+    } else {
+      y += 9; doc.setFont('helvetica','normal'); doc.setFontSize(10.5); doc.setTextColor(...GRIS);
+      doc.text(`No tuvo horas extras en ${mesCorto}.`, M, y);
+    }
+    if(pend.length){
+      y += 7; doc.setFontSize(9.5); doc.setTextColor(...ROSA);
+      doc.text(`Además cargó ${nH(sumaHs(pend))} h en ${pend.length} día(s) que todavía no se aprobaron; no están en esta hoja.`, M, y);
+    }
+  });
+
+  // Pie de página
+  const total = doc.getNumberOfPages(), hoy = new Date().toLocaleDateString('es-AR');
+  for(let p = 1; p <= total; p++){
+    doc.setPage(p); doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(...GRIS);
+    doc.text('Horas normales = días de su horario en el mes × horas de ese día (no descuenta feriados ni faltas). Horas extras aprobadas por la encargada; el recargo lo define el contador.', M, 285, { maxWidth: W - 2*M });
+    doc.text(`Generado el ${hoy} · Página ${p} de ${total}`, W - M, 291, { align:'right' });
   }
-  R.push([]); R.push(['Horas normales del mes = días de su horario en el mes (desde el ingreso) × horas de ese día. No descuenta feriados ni faltas.']);
-  R.push(['Las horas extras son las que cargó cada empleada y aprobó la encargada. El recargo (50% / 100%) lo define el contador.']);
-
-  // Hoja 2: detalle día por día
-  const D = [[`Detalle de horas extras · ${mesTxt}`], [], ['Empleada','Fecha','Día','Horas extras','¿Día de su horario?','Estado','Nota']];
-  for(const e of activas) data.filter(r => r.empleada_id === e.id && r.estado !== 'rechazado').forEach(r =>
-    D.push([e.nombre, r.fecha.split('-').reverse().join('/'), DIAS[dow(r.fecha)], num(r.horas), (e.horario||{})[dow(r.fecha)] ? 'Sí' : 'No', H_EST[r.estado], r.nota || '']));
-  if(D.length === 3) D.push(['Nadie cargó horas extras este mes.']);
-
-  const wb = XLSX.utils.book_new();
-  const h1 = XLSX.utils.aoa_to_sheet(R), h2 = XLSX.utils.aoa_to_sheet(D);
-  h1['!cols'] = [{wch:12},{wch:15},{wch:12},{wch:34},...DIAS.map(() => ({wch:5})),{wch:10},{wch:12},{wch:12},{wch:12},{wch:12},{wch:14},{wch:11},{wch:10},{wch:11}];
-  h2['!cols'] = [{wch:12},{wch:11},{wch:6},{wch:12},{wch:16},{wch:13},{wch:40}];
-  h1['!autofilter'] = { ref: XLSX.utils.encode_range({ s:{r:4,c:0}, e:{r:4 + activas.length, c:R[4].length-1} }) };
-  XLSX.utils.book_append_sheet(wb, h1, 'Resumen');
-  XLSX.utils.book_append_sheet(wb, h2, 'Detalle extras');
-  XLSX.writeFile(wb, `Lilen_horas_${HA.mes.slice(0,7)}.xlsx`);
-  toast(porRevisar ? `Excel descargado. Ojo: ${porRevisar} día(s) sin aprobar no están sumados.` : 'Excel descargado', 4500);
+  doc.save(`Lilen_horas_${HA.mes.slice(0,7)}.pdf`);
+  toast(sinAprobar ? `PDF descargado. Ojo: ${sinAprobar} día(s) sin aprobar no están incluidos.` : 'PDF descargado', 4500);
 }
 function correr(fn){ const p = fn(); if(p && p.catch) p.catch(e => { app.innerHTML = `<div class="card"><p class="st-err">Error: ${esc(errMsg(e))}</p></div>`; }); }
 
