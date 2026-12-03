@@ -141,6 +141,7 @@ dialog::backdrop{background:rgba(34,28,31,.35)}
 .plata{border-color:var(--oro-suave);background:#fffdf7}
 .granTotal{display:flex;justify-content:space-between;align-items:baseline;margin-top:16px;padding:12px 14px;border-radius:12px;background:var(--rosa);border:1px solid var(--rosa-borde)}
 .granTotal b{font-size:24px;color:var(--accent)}
+tr.sem48 td{font-size:12.5px;color:var(--pend-ink);background:#fbf4e3;border-top:0;padding-top:4px}
 .btn.mini{padding:3px 10px;font-size:13px}
 .linkbtn{background:none;border:0;padding:0;color:var(--accent);font-size:12.5px;cursor:pointer;text-align:left}
 .linkbtn:hover{text-decoration:underline}
@@ -820,7 +821,7 @@ async function cardPlata(activas, ultimoDia){
   const el = document.getElementById('plata'); if(!el) return;
   const [cfg, hs, gas] = await Promise.all([
     sb.from('rec_config_privada').select('clave,valor'),
-    sb.from('rec_horas').select('empleada_id,horas,estado').gte('fecha', HA.mes).lte('fecha', ultimoDia).neq('estado','rechazado'),
+    sb.from('rec_horas').select('empleada_id,fecha,horas,estado').gte('fecha', addDays(HA.mes, -dow(HA.mes))).lte('fecha', ultimoDia).neq('estado','rechazado'),
     sb.from('rec_gastos_privado').select('*').order('creado')
   ]);
   if(cfg.error || !cfg.data || !cfg.data.length) return; // si no es el dueño, la base no devuelve nada
@@ -838,14 +839,35 @@ async function cardPlata(activas, ultimoDia){
     return t;
   };
   const resumenHorario = h => !h ? '' : DIAS.map((d,i) => h[i] ? `${d} ${String(h[i]).replace('.',',')}h` : '').filter(Boolean).join(' · ');
+  // Semana de lunes a domingo: horario normal + extras. Lo que pasa de 48 h en la semana se paga a 1,5 la hora extra.
+  // Se acumula día por día, así una semana que empieza el mes anterior cuenta completa.
+  const TOPE = 48, desdeSem = addDays(HA.mes, -dow(HA.mes));
+  const semanal = (e, extras) => {
+    const h = horario[e.id] || {}, out = { he:0, h15:0, semanas:[] };
+    let acum = 0, sem = null;
+    for(let f = desdeSem; f <= ultimoDia; f = addDays(f,1)){
+      if(dow(f) === 0){ acum = 0; sem = { lun:f, total:0, sobre:0 }; out.semanas.push(sem); }
+      const activo = (!e.ingreso || f >= e.ingreso) && (!e.egreso || f <= e.egreso);
+      const n = activo ? Number(h[dow(f)] || 0) : 0, x = Number(extras[f] || 0);
+      const antes = acum; acum += n + x; sem.total = acum;
+      const sobre = Math.min(x, Math.max(0, acum - TOPE) - Math.max(0, antes - TOPE));
+      sem.sobre += sobre;
+      if(f >= HA.mes){ out.he += x; out.h15 += sobre; }
+    }
+    out.semanas = out.semanas.filter(w => w.sobre > 0 && addDays(w.lun, 6) >= HA.mes);
+    return out;
+  };
+  const pagaExtras = r => (r.he - r.h15) * vh + r.h15 * vh * 1.5;
   const filas = activas.map(e => {
     const mias = hs.data.filter(x => x.empleada_id === e.id);
-    const apr = sumaHs(mias.filter(x => x.estado==='aprobado')), rev = sumaHs(mias.filter(x => x.estado==='cargado'));
+    const mapa = est => { const m = {}; mias.filter(x => est.includes(x.estado)).forEach(x => m[x.fecha] = (m[x.fecha]||0) + Number(x.horas)); return m; };
+    const A = semanal(e, mapa(['aprobado'])), TODO = semanal(e, mapa(['aprobado','cargado']));
     const hn = normales(e);
-    return { e, apr, rev, hn, sueldo: hn != null ? hn*vn : null };
+    return { e, apr:A.he, h15:A.h15, semanas:A.semanas, extrasPesos:pagaExtras(A),
+      rev:TODO.he - A.he, revPesos:pagaExtras(TODO) - pagaExtras(A), hn, sueldo: hn != null ? hn*vn : null };
   });
   const T = k => filas.reduce((a,x) => a + (x[k] || 0), 0);
-  const tot = x => (x.sueldo || 0) + x.apr*vh;
+  const tot = x => (x.sueldo || 0) + x.extrasPesos;
   // Personal sin usuario: se paga por semana (cada sábado), por día o por mes
   let semanas = 0; for(let f = HA.mes; f <= ultimoDia; f = addDays(f,1)) if(dow(f) === 5) semanas++;
   const PER = { semana:'por semana', dia:'por día', mes:'por mes' };
@@ -860,16 +882,18 @@ async function cardPlata(activas, ultimoDia){
   el.innerHTML = `<div class="card plata"><div class="row"><h2 class="grow" style="margin:0">Sueldos y gastos · ${cap(pLong(HA.mes))}</h2><span class="pill" style="border-color:var(--oro);color:var(--pend-ink)">Solo vos</span></div>
     <div class="row" style="margin-top:10px;gap:6px 14px">
       <span><span class="muted">Hora normal:</span> <b>${pesos(vn)}</b> <button class="btn mini" data-v="valor_hora_normal">Cambiar</button></span>
-      <span><span class="muted">Hora extra:</span> <b>${pesos(vh)}</b> <button class="btn mini" data-v="valor_hora_extra">Cambiar</button></span></div>
+      <span><span class="muted">Hora extra:</span> <b>${pesos(vh)}</b> <button class="btn mini" data-v="valor_hora_extra">Cambiar</button></span>
+      <span><span class="muted">Pasando 48 h por semana:</span> <b>${pesos(vh*1.5)}</b> <small class="muted">(1,5 × hora extra)</small></span></div>
     <div class="tablewrap" style="margin-top:8px"><table>
       <tr><th>Empleada</th><th class="num">Sueldo normal</th><th class="num">Extras aprobadas</th><th class="num">Total a pagar</th><th class="num">Extras por revisar</th></tr>
       ${filas.map(x => `<tr${x.e.id===HA.emp?' style="background:var(--rosa)"':''}>
         <td><b>${esc(x.e.nombre)}</b><br><button class="linkbtn" data-h="${x.e.id}">${horario[x.e.id] ? esc(resumenHorario(horario[x.e.id])) || 'Sin días' : '+ Cargar horario'}</button></td>
         <td class="num">${x.sueldo != null ? `${pesos(x.sueldo)}<br><small class="muted">${fHs(x.hn)}</small>` : '<span class="muted">—</span>'}</td>
-        <td class="num">${x.apr ? `${pesos(x.apr*vh)}<br><small class="muted">${fHs(x.apr)}</small>` : '<span class="muted">—</span>'}</td>
+        <td class="num">${x.apr ? `${pesos(x.extrasPesos)}<br><small class="muted">${fHs(x.apr)}${x.h15 ? ` · ${fHs(x.h15)} al 1,5` : ''}</small>` : '<span class="muted">—</span>'}</td>
         <td class="num"><b>${pesos(tot(x))}</b></td>
-        <td class="num">${x.rev ? `${pesos(x.rev*vh)}<br><small class="muted">${fHs(x.rev)}</small>` : '<span class="muted">—</span>'}</td></tr>`).join('')}
-      <tr class="tot"><td>Total</td><td class="num">${pesos(T('sueldo'))}</td><td class="num">${pesos(T('apr')*vh)}</td><td class="num">${pesos(filas.reduce((a,x) => a + tot(x), 0))}</td><td class="num">${T('rev') ? pesos(T('rev')*vh) : '—'}</td></tr>
+        <td class="num">${x.rev ? `${pesos(x.revPesos)}<br><small class="muted">${fHs(x.rev)}</small>` : '<span class="muted">—</span>'}</td></tr>
+        ${x.semanas.length ? `<tr class="sem48"><td colspan="5">Más de 48 h: ${x.semanas.map(w => `semana del ${fCorta2(w.lun)} → ${fHs(w.total)}, ${fHs(w.sobre)} al 1,5`).join(' · ')}</td></tr>` : ''}`).join('')}
+      <tr class="tot"><td>Total</td><td class="num">${pesos(T('sueldo'))}</td><td class="num">${pesos(T('extrasPesos'))}</td><td class="num">${pesos(filas.reduce((a,x) => a + tot(x), 0))}</td><td class="num">${T('rev') ? pesos(T('revPesos')) : '—'}</td></tr>
     </table></div>
     <h3 style="margin:18px 0 0">Otro personal y cargas sociales</h3>
     <div class="tablewrap" style="margin-top:6px"><table>
@@ -886,8 +910,8 @@ async function cardPlata(activas, ultimoDia){
     <p style="margin:8px 0 0"><button class="btn mini" data-g="">+ Agregar persona o gasto</button></p>
     <div class="granTotal" style="background:#fff"><span>Personal del mes</span><b style="font-size:19px">${pesos(totEmp + totOtros)}</b></div>
     <div class="granTotal" style="margin-top:8px"><span>Total de gastos del mes</span><b>${pesos(totEmp + totOtros + totFijos)}</b></div>
-    ${T('rev') ? `<p class="muted" style="margin:4px 0 0;font-size:.9rem;text-align:right">+ ${pesos(T('rev')*vh)} si se aprueban las extras por revisar</p>` : ''}
-    <p class="muted" style="font-size:.85rem;margin:10px 0 0">Otro personal: las semanas del mes se cuentan por sábados (pago semanal). Aproximado. Sueldo normal = días de su horario en el mes × horas × valor de la hora normal (no descuenta feriados ni faltas). Extras = horas aprobadas × valor de la hora extra. No incluye cargas sociales ni aguinaldo.</p></div>`;
+    ${T('rev') ? `<p class="muted" style="margin:4px 0 0;font-size:.9rem;text-align:right">+ ${pesos(T('revPesos'))} si se aprueban las extras por revisar</p>` : ''}
+    <p class="muted" style="font-size:.85rem;margin:10px 0 0">Otro personal: las semanas del mes se cuentan por sábados (pago semanal). Aproximado. Sueldo normal = días de su horario en el mes × horas × valor de la hora normal (no descuenta feriados ni faltas). Extras = horas aprobadas × valor de la hora extra; en cada semana (lunes a domingo), lo que pasa de 48 h sumando horario normal y extras va a 1,5 × hora extra. No incluye cargas sociales ni aguinaldo.</p></div>`;
   el.querySelectorAll('[data-v]').forEach(b => b.onclick = async () => {
     const clave = b.dataset.v, actual = c[clave] ?? 0;
     const v = prompt(clave==='valor_hora_normal' ? 'Valor de la hora normal (en pesos):' : 'Valor de la hora extra (en pesos):', String(actual));
@@ -1067,6 +1091,7 @@ async function pdfContador(activas, ultimoDia){
   doc.save(`Lilen_horas_${HA.mes.slice(0,7)}.pdf`);
   toast(sinAprobar ? `PDF descargado. Ojo: ${sinAprobar} día(s) sin aprobar no están incluidos.` : 'PDF descargado', 4500);
 }
+const fCorta2 = s => { const [, m, d] = s.split('-'); return `${d}/${m}`; };
 function correr(fn){ const p = fn(); if(p && p.catch) p.catch(e => { app.innerHTML = `<div class="card"><p class="st-err">Error: ${esc(errMsg(e))}</p></div>`; }); }
 
 // ===== Exportar =====
