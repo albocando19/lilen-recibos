@@ -255,7 +255,7 @@ function vistaLogin(){
     if(error) document.getElementById('le').textContent = error.code==='invalid_credentials' ? 'Usuario o contraseña incorrectos' : 'No pudimos entrar: ' + error.message; else init();
   };
 }
-async function salir(){ await sb.auth.signOut(); S = { ...S, email:null, emps:[], recs:[], firma:null }; vistaLogin(); }
+async function salir(){ await sb.auth.signOut({ scope: 'local' }); S = { ...S, email:null, emps:[], recs:[], firma:null }; vistaLogin(); }
 
 async function cargarDatos(){
   const [e, r] = await Promise.all([
